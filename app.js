@@ -125,6 +125,39 @@ const shuffle=items=>{let a=items.slice();for(let i=a.length-1;i>0;i--){let j=Ma
 const storage='ribes-gm-trainer-v1',blank=()=>({seen:{},stars:[],miss:[],history:[],quiz:null,work:null});
 let state=blank(),persistent=true,screen=0,toastId;
 try{state=JSON.parse(localStorage.getItem(storage))||state;localStorage.setItem(storage,JSON.stringify(state))}catch{persistent=false}
+const playable=b=>!!b&&['Cas','Situació','Criteri','Aplicació'].includes(b.form);
+const byFamily=new Map();
+const activeIds=BANK.map((_,i)=>i).filter(i=>playable(BANK[i]));
+for(const i of activeIds){
+ const b=BANK[i];
+ if(b.form==='Criteri')byFamily.set(b.family,i);
+}
+function revise(unit,name,q,options,why,source){
+ const old=BANK.find(b=>b.unit===unit&&b.form==='Criteri'&&b.q.includes('«'+name+'»'));
+ const i=BANK.length;
+ BANK.push({...old,form:'Situació',q,options,correct:0,why,source});
+ activeIds.push(i);byFamily.set(old.family,i)
+}
+revise(3,'Padró municipal','Una veïna viu de lloguer a Ribes. Necessita acreditar on viu habitualment. Quin document ha de demanar?',['Un certificat d’empadronament','Una nota simple del Registre de la Propietat','Un certificat cadastral de l’habitatge','Un rebut de l’IBI del propietari'],'El padró acredita la residència i el domicili habitual. La titularitat del pis és una qüestió diferent.','Llei 7/1985, art. 16');
+revise(18,'Límit policial ordinari','Un jove de 16 anys és detingut divendres a les 18 h. Dissabte a les 10 h passa a disposició de la Fiscalia. En el règim ordinari, quant temps li queda com a màxim a la Fiscalia per decidir?',['32 hores','24 hores','48 hores','16 hores'],'Han passat 16 hores. Les 48 hores compten des de la detenció, així que en queden 32, fins diumenge a les 18 h.','LO 5/2000, art. 17.4 i 17.5');
+function revised(id){return playable(BANK[id])?id:byFamily.get(BANK[id]?.family)}
+function revisedList(ids){return [...new Set(ids.map(revised).filter(i=>i!=null))]}
+function adaptSession(q){
+ if(!q||q.ids.every(i=>playable(BANK[i])))return;
+ const used=new Set(q.ids.filter(i=>playable(BANK[i])));
+ q.ids=q.ids.map((old,j)=>{
+  if(playable(BANK[old]))return old;
+  let id=revised(old);
+  if(id==null||used.has(id))id=activeIds.find(k=>!used.has(k)&&BANK[k].unit===BANK[old]?.unit&&direct(BANK[k]))??activeIds.find(k=>!used.has(k)&&BANK[k].unit===BANK[old]?.unit)??activeIds.find(k=>!used.has(k));
+  used.add(id);
+  if(q.answers[j]!=null){(q.previousAnswers||(q.previousAnswers=[])).push({old,j,answer:q.answers[j]});delete q.answers[j]}
+  q.orders[j]=shuffle([0,1,2,3]);q.adapted=true;return id
+ })
+}
+state.stars=revisedList(state.stars);
+state.miss=revisedList(state.miss);
+adaptSession(state.quiz);
+save();
 function save(){try{localStorage.setItem(storage,JSON.stringify(state))}catch{persistent=false;toast('No es pot desar en aquest navegador. Mantén la sessió oberta.')}}
 function toast(s){$('toast').textContent=s;clearTimeout(toastId);toastId=setTimeout(()=>$('toast').textContent='',3500)}
 function ask(title,body,label,action){
@@ -143,17 +176,17 @@ function landscape(){
  for(let i=0;i<86;i++){seed=seed*16807%2147483647;let x=i*9,h=12+seed%42,y=298-0.18*Math.max(0,x-420)+7*Math.cos(x/31);trees+=`<path transform="translate(${x} ${y}) scale(${h/40})" d="M0 -40L-7 -22H-4L-11 -9H-7L-14 3H14L7 -9H11L4 -22H7Z"/>`}
  return `<svg class="land" preserveAspectRatio="xMaxYMax slice" viewBox="0 0 750 320" aria-hidden="true"><defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#427776"/><stop offset="1" stop-color="#edd18e"/></linearGradient></defs><path fill="url(#sky)" d="M0 0H750V320H0Z"/><circle fill="#ffdb7d" cx="597" cy="94" r="52"/><path fill="#94ada1" d="M0 200L330 98 359 118 417 65 490 138 539 101 603 152 733 63 750 88V320H0"/><path fill="#568482" d="M0 111L267 199 368 137 420 150 509 63 553 115 573 120 612 162 666 131 750 168V320H0"/><path fill="#e1e9d8" d="M456 115L509 63 553 115 532 101 537 115 509 88 488 118 490 100 472 115Z"/><path fill="#27595e" d="M0 168L279 131 392 199 512 151 558 183 672 103 750 156V320H0"/><path fill="#123d43" d="M0 200L310 152 515 249 661 198 750 152V320H0"/><g fill="#0d3036">${trees}<path d="M0 270L420 289 750 232V320H0Z"/></g><path fill="#5b9892" d="M506 245Q613 252 536 269T680 320H571Q450 290 514 272T506 245"/></svg>`
 }
-const stats=()=>`<div class="stats">${[[count(Object.keys(state.seen).length),'Preguntes fetes'],[state.miss.length,'Per repassar'],[state.history.filter(r=>r.caseId!=null).length,'Casos resolts']].map(([n,s])=>`<div class="stat card"><small>${s}</small><b>${n}</b></div>`).join('')}</div>`;
+const stats=()=>`<div class="stats">${[[count(activeIds.filter(i=>state.seen[i]).length),'Preguntes fetes'],[state.miss.length,'Per repassar'],[state.history.filter(r=>r.caseId!=null).length,'Casos resolts']].map(([n,s])=>`<div class="stat card"><small>${s}</small><b>${n}</b></div>`).join('')}</div>`;
 function home(){
  let q=state.quiz,w=state.work;
- mount(0,head('Guàrdia Municipal · Convocatòria 2026','Ribes de Freser',btn(icon(10)+' Bases','info()'))+
+ mount(0,head('Guàrdia Municipal · Convocatòria 2026 · v3','Ribes de Freser',btn(icon(10)+' Bases','info()'))+
  `<div class="hero">${landscape()}<div class="eyebrow">${q?'Sessió en curs':'Simulacre · Situacions i criteri'}</div><h2>${q?'Continua el test':'Simulacre<br>d’examen'}</h2><p>${q?answered(q)+' de '+q.ids.length+' respostes':'40 preguntes · 60 minuts · Mínim 20/40'}</p>${btn((q?'Reprèn el test':'Comença el simulacre')+icon(5),q?'quiz()':'startExam()','gold')}</div>`+
- section('Entrenament')+ `<div class="grid" style="margin-bottom:16px">${tile(1,'Què faries?','10 situacions de servei · Correcció immediata','quick(false)')}${tile(3,'Coneixes Ribes?','10 preguntes del poble i l’Ajuntament','quick(true)')}</div>`+`<div class="grid">${tile(1,'Test a mida',count(BANK.length)+' preguntes · 22 temes i català','setup()')}${tile(2,w?'Continua el supòsit':'Supòsits pràctics',w?CASES[w.id].title:CASES.length+' casos · Redacció en català','go(2)')}${tile(3,'Repàs personal',state.miss.length+' pendents · '+state.stars.length+' desades','review()')}${tile(8,'Entrenament oral','Escolta les preguntes i les opcions','setup(true)')}</div>`+
+ section('Entrenament')+ `<div class="grid" style="margin-bottom:16px">${tile(1,'Què faries?','10 situacions de servei · Correcció immediata','quick(false)')}${tile(3,'Coneixes Ribes?','10 preguntes del poble i l’Ajuntament','quick(true)')}</div>`+`<div class="grid">${tile(1,'Test a mida',count(activeIds.length)+' preguntes · 22 temes i català','setup()')}${tile(2,w?'Continua el supòsit':'Supòsits pràctics',w?CASES[w.id].title:CASES.length+' casos · Redacció en català','go(2)')}${tile(3,'Repàs personal',state.miss.length+' pendents · '+state.stars.length+' desades','review()')}${tile(8,'Entrenament oral','Escolta les preguntes i les opcions','setup(true)')}</div>`+
  section('El teu progrés')+stats()+`<p class="sub">${persistent?'Progrés desat en aquest navegador.':'Sessió temporal.'} Simulador independent de l’Ajuntament.</p>`)
 }
 function info(){
  mount(0,head('Guia de l’aula','Bases i fonts',btn('Torna','home()'))+`<div class="stack"><article class="card"><h2>Dos exercicis de la convocatòria</h2><p>Test de 40 preguntes en una hora. Cada encert suma 1 punt, cada error resta 0,25 i deixar en blanc val 0. Mínim de 20 sobre 40.</p><p>Un o més casos dins d’una hora, amb possible lectura i aclariments. Mínim de 5 sobre 10. Aquí es practica un cas per sessió.</p><a href="https://ssl4.ddgi.cat/bopV1/pdf/2026/199/202619908789.pdf#page=11" target="_blank" rel="noopener">BOP de Girona · 15/10/2026 · Pàgines 11 i 18–19 ↗</a></article>
- <article class="card"><h2>Com s’ha construït el banc</h2><p>${count(BANK.length)} enunciats agrupats en ${count(new Set(BANK.map(q=>q.family)).size)} famílies. Hi ha exercicis inversos, comparacions, situacions amb dades variables i preguntes de referència. El simulacre inclou els 22 temes, amb sis preguntes del tema 22 i sense demanar números d’article. Per repassar-los, tria «Tot, inclosos articles» al test a mida. El repartiment és didàctic.</p><p>Les preguntes són de pràctica. Contrasta sempre la normativa vigent. Quan s’indica el recull municipal de 2025, el contingut es refereix a aquella edició.</p>
+ <article class="card"><h2>Com s’ha construït el banc</h2><p>${count(activeIds.length)} enunciats agrupats en ${count(new Set(activeIds.map(i=>BANK[i].family)).size)} famílies. Hi ha situacions de servei, conceptes i càlculs amb dades variables. El simulacre inclou els 22 temes, amb sis preguntes del tema 22 i sense demanar números d’article. Les referències legals es poden consultar a la correcció. El repartiment és didàctic.</p><p>Les preguntes són de pràctica. Contrasta sempre la normativa vigent. Quan s’indica el recull municipal de 2025, el contingut es refereix a aquella edició.</p>
  <p><a href="https://ajribesdefreser.cat/seu-electronica/ordenances/">Normativa municipal per anys</a> · <a href="https://ajribesdefreser.cat/media/sites/96/NORMATIVA-MUNICIPAL-2025-versio-1-3_C.pdf#page=208">Recull 2025</a> · <a href="https://ajribesdefreser.cat/municipi/veinats/">Veïnats</a> · <a href="https://www.boe.es/buscar/legislacion.php">BOE</a> · <a href="https://portaljuridic.gencat.cat/">Portal Jurídic</a></p></article>
  <article class="card"><h2>Correcció i privacitat</h2><p>La rúbrica cerca indicis textuals. Pot passar per alt sinònims, negacions i contradiccions. Revisa cada criteri amb el model abans de donar la nota per bona. El corrector local suggereix canvis concrets de llengua i estil, sense garantir una revisió completa.</p><p>Fes servir dades fictícies. El text es desa al navegador. La lectura en veu alta utilitza la veu disponible al dispositiu, que pot requerir connexió.</p></article></div>`)
 }
@@ -163,7 +196,7 @@ function setup(audio=false,unit=0){
  <div class="grid"><label>Nombre de preguntes<select id="length">${[5,10,20,40,60,100,150].map(n=>`<option ${n===20?'selected':''}>${n}</option>`).join('')}</select></label>
  <label>Correcció<select id="mode"><option value="learn">Pregunta a pregunta</option><option value="end">Al final</option></select></label>
  <label>Temps<select id="limit"><option value="0">Sense límit</option><option value="15">15 minuts</option><option value="30">30 minuts</option><option value="60">60 minuts</option><option value="90">90 minuts</option></select></label>
- <label>Selecció<select id="order" onchange="poolSize()"><option value="direct">Situacions i preguntes directes</option><option value="new">Directes sense fer</option><option value="use">Situacions i conceptes</option><option value="mixed">Tot, inclosos articles</option></select></label></div>
+ <label>Selecció<select id="order" onchange="poolSize()"><option value="direct">Situacions i preguntes directes</option><option value="new">Directes sense fer</option><option value="use">Situacions i conceptes</option></select></label></div>
  <label class="row"><input type="checkbox" id="sound" style="width:auto;margin:0" ${audio?'checked':''}> Lectura automàtica en català</label>
  <p id="pool" class="sub"></p>${btn('Inicia el test '+icon(5),'custom()','primary','id="launch"')}</div>`);poolSize()
 }
@@ -172,17 +205,17 @@ function direct(b){
 }
 function pool(){
  let u=+$('unit').value,o=$('order').value;
- return BANK.map((_,i)=>i).filter(i=>{
+ return activeIds.filter(i=>{
    let b=BANK[i];
    if(u?b.unit!==u:b.unit===23)return false;
-   if(o==='mixed')return true;
+
    if(o==='use'&&['Aplicació','Criteri'].includes(b.form))return true;
    return direct(b)&&(o!=='new'||!state.seen[i])
  })
 }
 function poolSize(){
  let ids=pool(),l=ids.length,m=new Set(ids.map(i=>BANK[i].family)).size;
- $('pool').textContent=l?(count(l)+' disponibles en '+m+' grups. Primer surten preguntes noves i de grups diferents. Si en demanes més de les disponibles, les faràs totes. +1 per encert, −0,25 per error.'):'Has completat aquesta selecció. Canvia el filtre per tornar a practicar.';
+ $('pool').textContent=l?(m+' preguntes disponibles per tanda, sense repetir el mateix exercici. Si en demanes més, faràs les disponibles. +1 per encert, −0,25 per error.'):'Has completat aquesta selecció. Canvia el filtre per tornar a practicar.';
  $('launch').disabled=!l
 }
 function ordered(ids){
@@ -197,7 +230,7 @@ function selectIds(list,n){
   if(used.has(BANK[i].family))continue;
   used.add(BANK[i].family);ids.push(i)
  }
- if(ids.length<n)ids.push(...a.filter(i=>!ids.includes(i)).slice(0,n-ids.length));
+ 
  return shuffle(ids)
 }
 function quick(local){
@@ -227,6 +260,7 @@ function startExam(){
 function custom(){begin(selectIds(pool(),+$('length').value),+$('limit').value,$('mode').value==='learn',$('sound').checked)}
 let pending;
 function begin(ids,minutes=0,learn=true,audio=false,exam=false){
+ ids=revisedList(ids);
  if(!ids.length)return toast('No hi ha preguntes disponibles.');
  pending=()=>{state.quiz={ids,minutes,learn,audio,exam,at:0,answers:{},marks:[],start:Date.now(),orders:ids.map(()=>shuffle([0,1,2,3]))};save();quiz()};
  if(state.quiz)ask('Vols substituir el test?','Perdràs les respostes de la sessió oberta.','Substitueix','pending()');else pending()
@@ -251,11 +285,12 @@ function speak(text){
 function readQuestion(){let q=state.quiz,k=q.at,b=BANK[q.ids[k]];speak(b.q+' . '+q.orders[k].map((j,i)=>'Opció '+(i+1)+'. '+b.options[j]).join('. '))}
 function feedback(b){return `<div class="note">${esc(b.why)}<p class="sub">${esc(b.source)}</p></div>`}
 function quiz(top=true){
+ adaptSession(state.quiz);
  let q=state.quiz,k=q.at,id=q.ids[k],b=BANK[id],ans=q.answers[k],locked=q.learn&&ans!=null,n=q.ids.length;
  mount(1,head(q.exam?'Simulacre · 03':'Entrenament','Pregunta '+(k+1)+' de '+n,q.minutes?clock():btn('Configura','setup()'))+
  `<div class="split"><div class="card"><div class="between"><span class="pill">${b.unit} · ${topics[b.unit]}</span><div class="row">
  ${btn(icon(8),'readQuestion()','','aria-label="Escolta"')}${btn(icon(3),'toggle(state.stars,'+id+');quiz(false)',state.stars.includes(id)?'flag':'','aria-label="Desa la pregunta" aria-pressed="'+state.stars.includes(id)+'"')}</div></div>
- ${bar(answered(q),n)}<h2>${esc(b.q)}</h2>
+ ${q.adapted&&k===0?'<p class="note">Hem canviat les preguntes d’articles per preguntes de comprensió. Respon les noves per completar el test.</p>':''}${bar(answered(q),n)}<h2>${esc(b.q)}</h2>
  ${q.orders[k].map((j,i)=>btn(`<b>${'ABCD'[i]}</b><span>${esc(b.options[j])} ${locked&&j===b.correct?'✓':locked&&ans===j?'✕':''}</span>`,'answer('+j+')','choice '+(locked&&j===b.correct?'good':ans===j?locked?'wrong':'chosen':''),'aria-pressed="'+(ans===j)+'" '+(locked?'disabled':''))).join('')}
  ${locked?`<strong>${ans===b.correct?'Correcte · +1':'Incorrecte · −0,25'}</strong>`+feedback(b):''}
  <div class="between">${btn(icon(7)+(q.marks.includes(k)?'Marcada':'Marca'),'toggle(state.quiz.marks,'+k+');quiz(false)',q.marks.includes(k)?'flag':'ghost')}${!locked&&ans!=null?btn('Deixa en blanc','answer(null)','ghost'):''}</div>
@@ -283,7 +318,7 @@ function result(idx,filter=false){
  <p>${r.h} − ${r.f} × 0,25 = ${fmt(r.h-r.f*.25)} punts · Nota ${fmt(r.score*10/n)}/10</p><div class="row">${failed.length?btn('Practica els pendents','retry('+idx+')','primary'):''}${btn('Nou test','setup()')}</div></div>
  <div class="section between"><h2>Correcció</h2>${failed.length?btn(filter?'Mostra-ho tot':'Només pendents','result('+idx+','+!filter+')'):''}</div><div class="stack">${r.ids.map((id,j)=>{
  let b=BANK[id],a=r.answers[j],ok=a===b.correct;if(filter&&ok)return '';
- return `<article class="card"><small>${j+1} · ${ok?'✓ Encert':a==null?'En blanc':'✕ Error'}</small><h3>${esc(b.q)}</h3>${!ok&&a!=null?'<p class="alert">'+esc(b.options[a])+'</p>':''}<p><b>✓ ${esc(b.options[b.correct])}</b></p>${feedback(b)}${btn(state.stars.includes(id)?'Treu de desades':'Desa','toggle(state.stars,'+id+');this.textContent=state.stars.includes('+id+')?\'Treu de desades\':\'Desa\'','ghost')}</article>`
+ return `<article class="card"><small>${j+1} · ${ok?'✓ Encert':a==null?'En blanc':'✕ Error'}</small><h3>${esc(b.q)}</h3>${!ok&&a!=null?'<p class="alert">'+esc(b.options[a])+'</p>':''}<p><b>✓ ${esc(b.options[b.correct])}</b></p>${feedback(b)}${btn(state.stars.includes(revised(id))?'Treu de desades':'Desa','toggle(state.stars,'+revised(id)+');this.textContent=state.stars.includes('+revised(id)+')?\'Treu de desades\':\'Desa\'','ghost')}</article>`
  }).join('')}</div>`)
 }
 function retry(idx){let r=state.history[idx];begin(r.ids.filter((id,j)=>r.answers[j]!==BANK[id].correct))}
@@ -349,7 +384,7 @@ function reviewList(star){
  mount(3,head('Repàs',star?'Desades':'Errors i blancs',btn('Torna','review()'))+(!ids.length?'<p class="note">Encara no hi ha preguntes en aquest grup.</p>':btn('Practica’n fins a 40','begin(shuffle(state.'+(star?'stars':'miss')+').slice(0,40))','primary')+`<div class="section card">${ids.map(i=>`<details><summary>${esc(BANK[i].q)}</summary><p>${esc(BANK[i].options[BANK[i].correct])}</p>${feedback(BANK[i])}${star?btn('Treu de desades','toggle(state.stars,'+i+');reviewList(true)'):''}</details>`).join('')}</div>`))
 }
 function topicList(){
- return `<div class="grid">${topics.slice(1).map((t,j)=>{let u=j+1,ids=BANK.map((_,i)=>i).filter(i=>BANK[i].unit===u),total=ids.length,seen=ids.filter(i=>state.seen[i]).length,good=ids.filter(i=>state.seen[i]===1).length;
+ return `<div class="grid">${topics.slice(1).map((t,j)=>{let u=j+1,ids=activeIds.filter(i=>BANK[i].unit===u),total=ids.length,seen=ids.filter(i=>state.seen[i]).length,good=ids.filter(i=>state.seen[i]===1).length;
  return `<article class="card"><small>${u===23?'Extra':'Tema '+u} · ${total} preguntes</small><h3>${t}</h3>${bar(seen,total)}<div class="between"><small>${seen} fetes · ${good} bé</small>${btn('Practica','setup(false,'+u+')','ghost')}</div></article>`}).join('')}</div>`
 }
 function progress(){
@@ -370,5 +405,8 @@ document.addEventListener('keydown',e=>{
  if(e.key==='ArrowRight'&&q.at<q.ids.length-1)jump(q.at+1);if(e.key==='ArrowLeft'&&q.at>0)jump(q.at-1)
 });
 home();
+if(location.protocol==='https:'&&navigator.serviceWorker?.controller){
+ navigator.serviceWorker.addEventListener('controllerchange',()=>{if(!modal.open)location.reload()},{once:true})
+}
 if(location.protocol==='https:'&&'serviceWorker' in navigator&&document.querySelector('link[rel=manifest]'))navigator.serviceWorker.register('./sw.js').catch(()=>toast('No s’ha activat el mode fora de línia.'));
 
